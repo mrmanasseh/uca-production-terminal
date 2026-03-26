@@ -11,14 +11,12 @@
         :root { --brand-accent: #ff4d00; --brand-dark: #111; }
         body { background: #f8f9fa; font-family: 'Inter', sans-serif; padding-bottom: 50px; }
 
-        /* Security/Role Visibility */
         .manager-only { display: none !important; }
         body.is-manager .manager-only { display: block !important; }
         body.is-manager .manager-inline { display: inline-block !important; }
         body.is-packer .price-tag, body.is-packer .stats-row { display: none !important; }
         body.is-manager .action-btn { display: none !important; }
 
-        /* UI Layout */
         #login-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: var(--brand-dark); z-index: 2000; display: flex; align-items: center; justify-content: center; }
         .login-card { background: white; padding: 2.5rem; width: 90%; max-width: 400px; border-radius: 8px; border-bottom: 8px solid var(--brand-accent); }
         .navbar { background-color: var(--brand-dark); border-bottom: 3px solid var(--brand-accent); }
@@ -26,7 +24,6 @@
         .archived-card { border-left: 5px solid #6c757d; opacity: 0.8; }
         .item-list { background: #fff8f5; padding: 12px; border: 1px dashed var(--brand-accent); border-radius: 4px; font-size: 0.9rem; }
 
-        /* Search Bar */
         .search-container { position: relative; margin-bottom: 1.5rem; }
         .search-container i { position: absolute; left: 15px; top: 12px; color: #aaa; }
         .search-input { padding-left: 45px; border-radius: 30px; border: 2px solid #eee; height: 45px; }
@@ -35,6 +32,15 @@
         #loading { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 1000; background: rgba(255,255,255,0.9); padding: 25px; border-radius: 15px; display: none; box-shadow: 0 5px 15px rgba(0,0,0,0.1); }
         .status-pill { font-size: 0.7rem; padding: 3px 8px; border-radius: 4px; font-weight: bold; }
         .sync-text { font-size: 0.65rem; color: #aaa; margin-right: 10px; }
+
+        /* --- STICKY PRINT FIX --- */
+        @media print {
+            @page { margin: 0; size: auto; }
+            html, body { height: auto !important; overflow: hidden !important; margin: 0 !important; padding: 0 !important; }
+            body > *:not(#print-section) { display: none !important; }
+            #print-section { display: block !important; width: 100%; }
+        }
+        .btn-print { background: #6c757d; border: none; color: white; padding: 2px 8px; border-radius: 4px; }
     </style>
 </head>
 <body id="main-body">
@@ -74,7 +80,6 @@
 </nav>
 
 <div class="container">
-    <!-- STATS -->
     <div class="row g-3 mb-4 stats-row manager-only">
         <div class="col-12 col-md-6">
             <div class="card bg-dark text-white p-4 shadow-sm h-100">
@@ -108,7 +113,8 @@
     <div class="row g-4" id="order-container"></div>
 </div>
 
-<!-- Audio Assets -->
+<div id="print-section"></div>
+
 <audio id="order-ping" src="https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3" preload="auto"></audio>
 <audio id="pack-beep" src="https://assets.mixkit.co/active_storage/sfx/1084/1084-preview.mp3" preload="auto"></audio>
 
@@ -151,7 +157,18 @@
         else { setupUserRole(data.user); }
     }
 
-    function handleLogout() { _supabase.auth.signOut(); window.location.reload(); }
+    async function handleLogout() {
+        try {
+            toggleLoading(true);
+            await _supabase.auth.signOut();
+            localStorage.clear();
+            window.location.reload();
+        } catch (err) {
+            console.error("Logout error:", err);
+            window.location.reload();
+        }
+    }
+
     function showDashboard() { document.getElementById('login-overlay').style.display = 'none'; refreshDashboard(); }
 
     async function refreshDashboard() {
@@ -199,7 +216,10 @@
           <div class="item-list mb-3"><div class="small">${order.items}</div></div>
           <div class="mb-3 p-2 bg-light border rounded" style="font-size: 0.7rem; font-family: monospace;"><span class="text-muted fw-bold" style="font-size: 0.6rem;">REF:</span> ${order.paystack_ref || '---'}</div>
           <div class="d-flex justify-content-between align-items-center">
-            <span class="fw-bold text-danger price-tag">${order.total_price} GHS</span>
+            <div class="d-flex align-items-center gap-2">
+                <button class="btn-print" onclick="printOrder('${order.id}')" title="Print Slip"><i class="fas fa-print"></i></button>
+                <span class="fw-bold text-danger price-tag">${order.total_price} GHS</span>
+            </div>
             ${order.status === 'Pending' ? `<button class="btn btn-sm btn-dark px-3 fw-bold action-btn" onclick="markPacked(${order.id})">MARK PACKED</button>` : `<span class="text-success small fw-bold"><i class="fas fa-check-circle"></i> PACKED</span>`}
           </div>
         </div>
@@ -207,12 +227,36 @@
     `).join('');
     }
 
+    function printOrder(id) {
+        const order = currentOrdersData.find(o => o.id == id);
+        if (!order) return;
+        const printArea = document.getElementById('print-section');
+        printArea.innerHTML = `
+            <div style="padding: 10px; font-family: sans-serif; width: 280px; margin: 0 auto; color: #000; page-break-after: avoid; overflow: hidden;">
+                <h3 style="margin-bottom: 5px; text-align: center; font-weight: bold;">UCA PACKING SLIP</h3>
+                <p style="text-align: center; font-size: 11px; margin-top: 0;">${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString()}</p>
+                <hr style="border-top: 1px dashed #000;">
+                <p style="margin: 5px 0;"><strong>Customer:</strong> ${order.customer_name}</p>
+                <p style="margin: 5px 0;"><strong>Phone:</strong> ${order.customer_phone}</p>
+                <p style="margin: 5px 0; font-size: 12px;"><strong>Address:</strong> ${order.address}</p>
+                <div style="border: 1px solid #000; padding: 10px; margin: 10px 0;">
+                    <strong>ITEMS TO PACK:</strong><br>
+                    <div style="margin-top: 5px; font-weight: bold;">${order.items.replace(/\n/g, '<br>')}</div>
+                </div>
+                <p style="font-size: 10px;"><strong>REF:</strong> ${order.paystack_ref || '---'}</p>
+                <hr style="border-top: 1px dashed #000;">
+                <p style="text-align: center; font-size: 11px; font-weight: bold;">- END OF SLIP -</p>
+            </div>
+        `;
+        window.print();
+    }
+
     async function markPacked(id) {
         if(!confirm("Mark as Packed?")) return;
         toggleLoading(true);
         const { error } = await _supabase.from('ORDERS').update({ status: 'Packed' }).eq('id', id);
         if (!error) {
-            document.getElementById('pack-beep').play(); // PLAY PACKING SOUND
+            document.getElementById('pack-beep').play();
             refreshDashboard();
         } else { alert(error.message); toggleLoading(false); }
     }
