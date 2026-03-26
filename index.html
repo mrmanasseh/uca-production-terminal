@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>UCA | Production Terminal</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <style>
+        :root { --brand-accent: #ff4d00; --brand-dark: #111; }
+        body { background: #f8f9fa; font-family: 'Inter', sans-serif; padding-bottom: 50px; }
+
+        /* Security/Role Visibility */
+        .manager-only { display: none !important; }
+        body.is-manager .manager-only { display: block !important; }
+        body.is-manager .manager-inline { display: inline-block !important; }
+        body.is-packer .price-tag, body.is-packer .stats-row { display: none !important; }
+        body.is-manager .action-btn { display: none !important; }
+
+        /* UI Layout */
+        #login-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: var(--brand-dark); z-index: 2000; display: flex; align-items: center; justify-content: center; }
+        .login-card { background: white; padding: 2.5rem; width: 90%; max-width: 400px; border-radius: 8px; border-bottom: 8px solid var(--brand-accent); }
+        .navbar { background-color: var(--brand-dark); border-bottom: 3px solid var(--brand-accent); }
+        .order-card { border: none; border-left: 5px solid var(--brand-accent); transition: 0.3s; height: 100%; box-shadow: 0 4px 6px rgba(0,0,0,0.05); }
+        .archived-card { border-left: 5px solid #6c757d; opacity: 0.8; }
+        .item-list { background: #fff8f5; padding: 12px; border: 1px dashed var(--brand-accent); border-radius: 4px; font-size: 0.9rem; }
+
+        /* Search Bar */
+        .search-container { position: relative; margin-bottom: 1.5rem; }
+        .search-container i { position: absolute; left: 15px; top: 12px; color: #aaa; }
+        .search-input { padding-left: 45px; border-radius: 30px; border: 2px solid #eee; height: 45px; }
+        .search-input:focus { border-color: var(--brand-accent); box-shadow: none; }
+
+        #loading { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 1000; background: rgba(255,255,255,0.9); padding: 25px; border-radius: 15px; display: none; box-shadow: 0 5px 15px rgba(0,0,0,0.1); }
+        .status-pill { font-size: 0.7rem; padding: 3px 8px; border-radius: 4px; font-weight: bold; }
+        .sync-text { font-size: 0.65rem; color: #aaa; margin-right: 10px; }
+    </style>
+</head>
+<body id="main-body">
+
+<div id="login-overlay">
+    <div class="login-card shadow-lg">
+        <div class="text-center mb-4">
+            <h2 class="fw-bold mb-1">UCA PRODUCTION</h2>
+            <p class="text-muted small">Terminal Access Required</p>
+        </div>
+        <div class="mb-3">
+            <label class="form-label small fw-bold">Email Address</label>
+            <input type="email" id="admin-email" class="form-control" placeholder="staff@uca.com">
+        </div>
+        <div class="mb-4">
+            <label class="form-label small fw-bold">Password</label>
+            <input type="password" id="admin-password" class="form-control" placeholder="••••••••">
+        </div>
+        <button class="btn btn-dark w-100 fw-bold py-2" style="background:var(--brand-accent); border:none;" onclick="handleLogin()">SIGN IN</button>
+        <div id="login-error" class="text-danger small mt-3 text-center" style="display:none;"></div>
+    </div>
+</div>
+
+<nav class="navbar navbar-dark mb-4 py-3 sticky-top">
+    <div class="container d-flex justify-content-between align-items-center">
+        <div>
+            <span class="navbar-brand fw-bold">UCA PRODUCTION</span>
+            <span id="role-badge" class="badge bg-secondary ms-2 small"></span>
+        </div>
+        <div class="d-flex align-items-center">
+            <span id="last-sync" class="sync-text d-none d-sm-inline">Synced: --:--</span>
+            <button class="btn btn-sm btn-success me-2 manager-only manager-inline" onclick="downloadMonthlyCSV()"><i class="fas fa-file-csv small"> Export Data</i></button>
+            <button class="btn btn-sm btn-outline-light me-2" onclick="refreshDashboard()"><i class="fas fa-sync-alt"></i></button>
+            <button class="btn btn-sm btn-danger" onclick="handleLogout()"><i class="fas fa-sign-out-alt"></i></button>
+        </div>
+    </div>
+</nav>
+
+<div class="container">
+    <!-- STATS -->
+    <div class="row g-3 mb-4 stats-row manager-only">
+        <div class="col-12 col-md-6">
+            <div class="card bg-dark text-white p-4 shadow-sm h-100">
+                <small class="text-secondary text-uppercase fw-bold" style="font-size: 0.7rem;">Total Orders</small>
+                <h2 id="stat-count" class="mb-0 fw-bold">0</h2>
+            </div>
+        </div>
+        <div class="col-12 col-md-6">
+            <div class="card bg-white p-4 shadow-sm border-0 h-100" style="border-right: 5px solid var(--brand-accent) !important;">
+                <small class="text-muted text-uppercase fw-bold" style="font-size: 0.7rem;">Revenue (GHS)</small>
+                <h2 id="stat-revenue" class="mb-0 text-dark fw-bold">0</h2>
+            </div>
+        </div>
+    </div>
+
+    <div class="search-container">
+        <i class="fas fa-search"></i>
+        <input type="text" id="order-search" class="form-control search-input" placeholder="Search customer, phone, or ref..." onkeyup="handleSearch()">
+    </div>
+
+    <ul class="nav nav-pills mb-4">
+        <li class="nav-item">
+            <button class="nav-link active me-2" id="btn-Pending" onclick="switchTab('Pending')">PENDING</button>
+        </li>
+        <li class="nav-item">
+            <button class="nav-link text-dark" id="btn-Packed" onclick="switchTab('Packed')">HISTORY</button>
+        </li>
+    </ul>
+
+    <div id="loading"><div class="text-center"><div class="spinner-border text-danger"></div><div class="small mt-2 fw-bold">Syncing...</div></div></div>
+    <div class="row g-4" id="order-container"></div>
+</div>
+
+<!-- Audio Assets -->
+<audio id="order-ping" src="https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3" preload="auto"></audio>
+<audio id="pack-beep" src="https://assets.mixkit.co/active_storage/sfx/1084/1084-preview.mp3" preload="auto"></audio>
+
+<script>
+    const CONFIG = {
+        URL: 'https://tcnbrajpchavyccfjbdu.supabase.co',
+        KEY: 'sb_publishable_c-tY_nSFpJYFE71AfwI6kQ_jb2OXm5Q'
+    };
+
+    const _supabase = window.supabase.createClient(CONFIG.URL, CONFIG.KEY);
+    let currentView = 'Pending';
+    let isManager = false;
+    let currentOrdersData = [];
+
+    async function checkSession() {
+        const { data: { session } } = await _supabase.auth.getSession();
+        if (session) setupUserRole(session.user);
+    }
+    checkSession();
+
+    function setupUserRole(user) {
+        const userRole = user.user_metadata?.role || 'packer';
+        isManager = (userRole === 'manager');
+        const body = document.getElementById('main-body');
+        const badge = document.getElementById('role-badge');
+        body.classList.add(isManager ? 'is-manager' : 'is-packer');
+        badge.innerText = isManager ? "MANAGER MODE" : "PACKING LINE";
+        badge.className = `badge ms-2 small ${isManager ? 'bg-danger' : 'bg-dark'}`;
+        showDashboard();
+    }
+
+    async function handleLogin() {
+        const email = document.getElementById('admin-email').value;
+        const password = document.getElementById('admin-password').value;
+        const errorDiv = document.getElementById('login-error');
+        errorDiv.style.display = 'none';
+        toggleLoading(true);
+        const { data, error } = await _supabase.auth.signInWithPassword({ email, password });
+        if (error) { errorDiv.innerText = error.message; errorDiv.style.display = 'block'; toggleLoading(false); }
+        else { setupUserRole(data.user); }
+    }
+
+    function handleLogout() { _supabase.auth.signOut(); window.location.reload(); }
+    function showDashboard() { document.getElementById('login-overlay').style.display = 'none'; refreshDashboard(); }
+
+    async function refreshDashboard() {
+        toggleLoading(true);
+        try {
+            await Promise.all([fetchOrders(), fetchStats()]);
+            const now = new Date();
+            document.getElementById('last-sync').innerText = `Synced: ${now.getHours()}:${now.getMinutes().toString().padStart(2, '0')}`;
+        } catch (err) { console.error(err); }
+        finally { toggleLoading(false); }
+    }
+
+    async function fetchOrders() {
+        const { data, error } = await _supabase.from('ORDERS').select('*').eq('status', currentView).order('created_at', { ascending: false });
+        if (error) throw error;
+        currentOrdersData = data;
+        renderOrders(data);
+    }
+
+    async function fetchStats() {
+        if(!isManager) return;
+        const { data, error } = await _supabase.from('order_stats').select('*').single();
+        if (!error) {
+            document.getElementById('stat-count').innerText = data.total_orders || 0;
+            document.getElementById('stat-revenue').innerText = (data.total_revenue || 0).toLocaleString();
+        }
+    }
+
+    function renderOrders(orders) {
+        const container = document.getElementById('order-container');
+        if (!orders || orders.length === 0) {
+            container.innerHTML = `<div class="col-12 text-center py-5 opacity-50"><h4>No matching orders</h4></div>`;
+            return;
+        }
+        container.innerHTML = orders.map(order => `
+      <div class="col-md-6 col-lg-4">
+        <div class="card order-card shadow-sm p-3 ${order.status !== 'Pending' ? 'archived-card' : ''}">
+          <div class="d-flex justify-content-between align-items-start mb-2">
+            <span class="status-pill ${order.status === 'Pending' ? 'bg-warning' : 'bg-light border text-muted'}">${order.status.toUpperCase()}</span>
+            <small class="text-muted" style="font-size:0.7rem;">${new Date(order.created_at).toLocaleDateString()}</small>
+          </div>
+          <h5 class="fw-bold mb-0">${order.customer_name}</h5>
+          <div class="mb-2"><a href="tel:${order.customer_phone}" class="text-decoration-none small fw-bold text-dark"><i class="fa fa-phone-square me-1 text-success"></i> ${order.customer_phone}</a></div>
+          <p class="small text-muted mb-3"><i class="fas fa-map-marker-alt me-1"></i>${order.address}</p>
+          <div class="item-list mb-3"><div class="small">${order.items}</div></div>
+          <div class="mb-3 p-2 bg-light border rounded" style="font-size: 0.7rem; font-family: monospace;"><span class="text-muted fw-bold" style="font-size: 0.6rem;">REF:</span> ${order.paystack_ref || '---'}</div>
+          <div class="d-flex justify-content-between align-items-center">
+            <span class="fw-bold text-danger price-tag">${order.total_price} GHS</span>
+            ${order.status === 'Pending' ? `<button class="btn btn-sm btn-dark px-3 fw-bold action-btn" onclick="markPacked(${order.id})">MARK PACKED</button>` : `<span class="text-success small fw-bold"><i class="fas fa-check-circle"></i> PACKED</span>`}
+          </div>
+        </div>
+      </div>
+    `).join('');
+    }
+
+    async function markPacked(id) {
+        if(!confirm("Mark as Packed?")) return;
+        toggleLoading(true);
+        const { error } = await _supabase.from('ORDERS').update({ status: 'Packed' }).eq('id', id);
+        if (!error) {
+            document.getElementById('pack-beep').play(); // PLAY PACKING SOUND
+            refreshDashboard();
+        } else { alert(error.message); toggleLoading(false); }
+    }
+
+    function handleSearch() {
+        const term = document.getElementById('order-search').value.toLowerCase();
+        const filtered = currentOrdersData.filter(o => o.customer_name.toLowerCase().includes(term) || o.customer_phone.includes(term) || (o.paystack_ref && o.paystack_ref.toLowerCase().includes(term)));
+        renderOrders(filtered);
+    }
+
+    function switchTab(view) {
+        currentView = view;
+        document.getElementById('order-search').value = "";
+        document.querySelectorAll('.nav-link').forEach(el => { el.classList.remove('active', 'text-white'); el.classList.add('text-dark'); el.style.backgroundColor = 'transparent'; });
+        const activeBtn = document.getElementById(`btn-${view}`);
+        activeBtn.classList.add('active', 'text-white');
+        activeBtn.style.backgroundColor = view === 'Pending' ? 'var(--brand-accent)' : '#6c757d';
+        refreshDashboard();
+    }
+
+    function downloadMonthlyCSV() {
+        const now = new Date();
+        const monthlyData = currentOrdersData.filter(o => {
+            const d = new Date(o.created_at);
+            return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+        });
+        if (monthlyData.length === 0) return alert("No records for this month.");
+        const headers = ["Date", "Customer", "Phone", "Items", "Price", "Status", "Ref"];
+        const rows = monthlyData.map(o => {
+            const d = new Date(o.created_at);
+            const fDate = d.getFullYear() + "-" + (d.getMonth() + 1).toString().padStart(2, '0') + "-" + d.getDate().toString().padStart(2, '0');
+            return [fDate, `"${o.customer_name}"`, `'${o.customer_phone}`, `"${o.items.replace(/\n/g, ' ')}"`, o.total_price, o.status, o.paystack_ref];
+        });
+        const csvContent = headers.join(",") + "\n" + rows.map(e => e.join(",")).join("\n");
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `UCA_Report_${now.getMonth()+1}.csv`;
+        link.click();
+    }
+
+    function toggleLoading(show) { document.getElementById('loading').style.display = show ? 'flex' : 'none'; }
+    _supabase.channel('uca-stream').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'ORDERS' }, () => { document.getElementById('order-ping').play(); refreshDashboard(); }).subscribe();
+    document.getElementById('admin-password').addEventListener("keypress", (e) => { if (e.key === "Enter") handleLogin(); });
+</script>
+</body>
+</html>
